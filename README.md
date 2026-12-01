@@ -90,7 +90,8 @@ The manifest gate is declared on both sides. CI validates `manifests/` with
 Kubernetes schema series is a declared value (`kubeconformSchemaVersion` in
 `kubeconform_pin_test.go`) instead of whatever schema set that validator release
 bundles by default. Its MAJOR.MINOR must equal the `k8s.io/api` requirement in
-`go.mod` (`v0.37.1` is Kubernetes 1.37):
+`go.mod` (module line `0.37` is Kubernetes `1.37`; patch releases such as
+`v0.37.3` keep the same Kubernetes schema series):
 `TestKubeconformSchemaVersionMatchesKubernetesAPI` fails the pull request when the
 two disagree, and `TestKubeconformWorkflowDeclaresSchemaVersion` fails when the
 workflow's `-kubernetes-version` flag is dropped or edited alone. A Dependabot
