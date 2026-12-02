@@ -1,0 +1,40 @@
+name: Kubeconform validator freshness
+
+# kubeconform is the only validator of manifests/ and it is a hand-pinned
+# third-party image: CI runs `docker run ... ghcr.io/yannh/kubeconform:<tag>`.
+# No dependency automation covers that pin. Dependabot's docker ecosystem reads
+# base images out of the repository build file (Dockerfile), and its
+# github-actions ecosystem reads `uses:` steps, so an image reference inside a
+# `run:` step is never bumped; TestKubeconformValidatorPinMatchesWorkflow only
+# keeps the constant and the workflow tag equal to each other, and two
+# declarations can agree on an old release forever.
+#
+# This scheduled job is the routine that surfaces the drift: it runs
+# .github/scripts/kubeconform_freshness.sh, which compares the declared
+# kubeconformVersion with the release published upstream and fails when they
+# differ, so the validator cannot age silently and a bump is a visible red run
+# instead of nothing. The script is exercised offline by
+# kubeconform_freshness_test.go (`go test -count=1 ./...`), which runs it
+# against a stub release feed for "already current", "newer release published"
+# and "feed unreadable", so the comparison itself is covered on every pull
+# request even though this job only runs on its schedule.
+
+on:
+  schedule:
+    # Weekly, Monday 06:17 UTC: a published validator release shows up here
+    # within a week even when no dependency pull request moves.
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kubeconform-freshness:
+    name: kubeconform-freshness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compare the pinned kubeconform version with the latest release
+        run: bash .github/scripts/kubeconform_freshness.sh kubeconform_pin_test.go
