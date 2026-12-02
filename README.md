@@ -101,6 +101,25 @@ binary compiles against, so fields added since then would be reported as unknown
 under `-strict`, or a relaxed validator would pass manifests the newer API
 rejects.
 
+The validator release itself is also checked against upstream, because nothing
+else in the repository can do it: Dependabot's docker ecosystem only scans the
+build file's base images and its github-actions ecosystem only scans `uses:`
+steps, so the image named inside the workflow's `run:` step is never bumped.
+`.github/workflows/kubeconform-freshness.yml` therefore runs weekly (and on
+`workflow_dispatch`), executing `.github/scripts/kubeconform_freshness.sh`: it
+reads `kubeconformVersion` from `kubeconform_pin_test.go`, reads the current
+release tag GitHub reports for `/releases/latest`, and fails the run when the two
+differ, printing both versions and the files to edit. The check fails closed — a
+missing declaration, a feed that cannot be read and a redirect that is not a
+`vX.Y.Z` tag all fail rather than reading as "current". `kubeconform_freshness_test.go`
+runs the script on every pull request against a stub feed (`go test
+-count=1 ./...`), covering "already current", "newer release published",
+"feed unreadable" and "declaration removed", and asserts the scheduled workflow
+still invokes it; so the routine cannot be dropped, unscheduled or inverted
+silently. Bumping the validator stays a two-file edit: `kubeconformVersion` plus
+the `ghcr.io/yannh/kubeconform:<tag>` reference in
+`.github/workflows/ci.yml` — and the weekly run reports when it is due.
+
 Note: running the binary outside a cluster is not supported. It builds its Kubernetes client exclusively from in-cluster config (`rest.InClusterConfig()`), so it exits with `failed to get in-cluster config` unless the environment provides the pod's service-account credentials (`KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT`, and the mounted service-account token). There is no kubeconfig fallback. Build locally to verify the code, then run the binary in-cluster via the manifests in `manifests/` (see "Kubernetes deployment" below).
 
 ## Container build
