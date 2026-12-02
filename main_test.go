@@ -20,8 +20,10 @@ import (
 	"github.com/go-redis/redis/v8"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -2045,7 +2047,127 @@ func TestApplyLabel_UpdateErrorReturnsWrappedError(t *testing.T) {
 		t.Fatal("applyLabel with update error, want error")
 	}
 	if !strings.HasPrefix(err.Error(), "failed to update pod label") {
-		t.Fatalf("error = %v, want wrapped pod update failure", err)
+		t.Fatalf("error = %v, want wrapped pod label update failure", err)
+	}
+}
+
+// The reviewed code_defect: applyLabel read the pod and wrote the whole object
+// back once, so any other writer touching the pod between the read and the
+// write made the write fail with 409 Conflict, and the label stayed missing
+// until the next --check-interval (a Service selecting on it matched nothing).
+// A conflict injected once, after a concurrent writer added its own label, must
+// not lose the write: the retry re-reads the pod, so the label ends up applied
+// and the other writer's label survives.
+func TestApplyLabel_ConflictDuringWriteStillAppliesLabel(t *testing.T) {
+	defer configureTestFlags()()
+	cs := newPodClientset(testPod("test-pod", nil))
+
+	updates := 0
+	cs.PrependReactor("update", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		updates++
+		if updates > 1 {
+			// Fall through to the fake tracker, which applies the update to the
+			// object as it stands now.
+			return false, nil, nil
+		}
+
+		// Another actor writes the pod between applyLabel's read and update: it
+		// adds an unrelated label and bumps resourceVersion. The tracker is
+		// written directly so this write is not recorded as an action of
+		// applyLabel.
+		podsResource := schema.GroupVersionResource{Version: "v1", Resource: "pods"}
+		obj, err := cs.Tracker().Get(podsResource, testNamespace, "test-pod")
+		if err != nil {
+			t.Fatalf("get pod in reactor: %v", err)
+		}
+		pod := obj.(*corev1.Pod).DeepCopy()
+		if pod.Labels == nil {
+			pod.Labels = map[string]string{}
+		}
+		pod.Labels["concurrent-writer"] = "kept"
+		if err := cs.Tracker().Update(podsResource, pod, testNamespace); err != nil {
+			t.Fatalf("concurrent update in reactor: %v", err)
+		}
+
+		return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "pods"}, "test-pod", errors.New("the object has been modified"))
+	})
+
+	if err := applyLabel(context.Background(), cs, "master"); err != nil {
+		t.Fatalf("applyLabel with one conflict: %v", err)
+	}
+	if updates != 2 {
+		t.Fatalf("update calls = %d, want 2 (one conflict, one retry)", updates)
+	}
+
+	pod, err := cs.CoreV1().Pods(testNamespace).Get(context.Background(), "test-pod", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+	if pod.Labels[testKey] != testValue {
+		t.Fatalf("label %s = %q, want %q", testKey, pod.Labels[testKey], testValue)
+	}
+	if pod.Labels["concurrent-writer"] != "kept" {
+		t.Fatalf("concurrent writer's label = %q, want it preserved", pod.Labels["concurrent-writer"])
+	}
+
+	for _, action := range cs.Actions() {
+		if action.GetVerb() == "patch" && action.GetResource().Resource == "pods" && action.GetSubresource() == "" {
+			t.Fatalf("applyLabel issued a pod patch: %v, want the Get+Update retry", action)
+		}
+	}
+}
+
+// A successful label write is a single Update of the pod as read: it carries
+// the label and leaves unrelated labels alone.
+func TestApplyLabel_WritesLabelWithUpdate(t *testing.T) {
+	defer configureTestFlags()()
+	cs := newPodClientset(testPod("test-pod", map[string]string{"keep": "me"}))
+
+	if err := applyLabel(context.Background(), cs, "master"); err != nil {
+		t.Fatalf("applyLabel: %v", err)
+	}
+
+	updates := 0
+	for _, action := range cs.Actions() {
+		if action.GetVerb() == "update" && action.GetResource().Resource == "pods" && action.GetSubresource() == "" {
+			updates++
+		}
+	}
+	if updates != 1 {
+		t.Fatalf("update calls = %d, want 1", updates)
+	}
+
+	pod, err := cs.CoreV1().Pods(testNamespace).Get(context.Background(), "test-pod", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+	if pod.Labels[testKey] != testValue {
+		t.Fatalf("label %s = %q, want %q", testKey, pod.Labels[testKey], testValue)
+	}
+	if pod.Labels["keep"] != "me" {
+		t.Fatalf("unrelated label keep = %q, want %q", pod.Labels["keep"], "me")
+	}
+}
+
+// Removal follows the same retry path: it deletes the key and leaves every
+// other label the pod carries untouched.
+func TestApplyLabel_RemovesLabelWithUpdate(t *testing.T) {
+	defer configureTestFlags()()
+	cs := newPodClientset(testPod("test-pod", map[string]string{testKey: "replica", "keep": "me"}))
+
+	if err := applyLabel(context.Background(), cs, "slave"); err != nil {
+		t.Fatalf("applyLabel: %v", err)
+	}
+
+	pod, err := cs.CoreV1().Pods(testNamespace).Get(context.Background(), "test-pod", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+	if _, exists := pod.Labels[testKey]; exists {
+		t.Fatalf("label %s still present, want removed", testKey)
+	}
+	if pod.Labels["keep"] != "me" {
+		t.Fatalf("unrelated label keep = %q, want %q", pod.Labels["keep"], "me")
 	}
 }
 

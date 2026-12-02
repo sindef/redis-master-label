@@ -908,7 +908,7 @@ func podsVerbsProblem(role rbacRole) error {
 }
 
 // ruleTargetsPods reports whether a Role rule covers the core API group's pods
-// resource, which is what applyLabel's Get and Update target. A wildcard
+// resource, which is what applyLabel's Get and Patch target. A wildcard
 // resource or apiGroup counts: Kubernetes grants what the rule names.
 func ruleTargetsPods(rule rbacRule) bool {
 	return containsValue(rule.Resources, "pods") && containsValue(rule.APIGroups, "")

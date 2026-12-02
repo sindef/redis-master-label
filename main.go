@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-redis/redis/v8"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -234,14 +235,54 @@ func roleFromResponse(role interface{}) (string, error) {
 	return roleStr, nil
 }
 
+// labelUpdateAttempts bounds how many Get+Update pairs one label write may
+// issue. Update is resourceVersion-checked, so a conflict means another actor
+// (kubectl, an operator, a sidecar, a mutating controller, another replica of
+// this labeler) wrote the pod between the read and the write. A couple of
+// retries converge on the object as it is now instead of leaving the pod
+// unlabeled until the next --check-interval; more would just spin under
+// sustained contention.
+const labelUpdateAttempts = 3
+
+// updatePodLabel writes or removes the label with a Get+Update pair and retries
+// the pair when the API server answers with a conflict. Each attempt re-reads
+// the pod, so the object sent back is current and carries both the label this
+// call sets and every change the competing writer made: Update replaces the
+// whole object, and a stale copy would undo the other writer's work.
+// value nil removes the key.
+func updatePodLabel(ctx context.Context, clientset kubernetes.Interface, value *string) error {
+	var lastErr error
+	for attempt := 0; attempt < labelUpdateAttempts; attempt++ {
+		pod, err := clientset.CoreV1().Pods(*podNamespace).Get(ctx, *podName, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("failed to get pod: %w", err)
+		}
+		if value == nil {
+			delete(pod.Labels, *labelKey)
+		} else {
+			if pod.Labels == nil {
+				pod.Labels = map[string]string{}
+			}
+			pod.Labels[*labelKey] = *value
+		}
+		_, lastErr = clientset.CoreV1().Pods(*podNamespace).Update(ctx, pod, metav1.UpdateOptions{})
+		if lastErr == nil {
+			return nil
+		}
+		if !apierrors.IsConflict(lastErr) {
+			return lastErr
+		}
+	}
+	return lastErr
+}
+
 func applyLabel(ctx context.Context, clientset kubernetes.Interface, roleStr string) error {
+	// The read only decides whether a write is needed; the write re-reads the
+	// pod and retries on conflict, so a writer running in between cannot make
+	// the label fail.
 	pod, err := clientset.CoreV1().Pods(*podNamespace).Get(ctx, *podName, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("failed to get pod: %w", err)
-	}
-
-	if pod.Labels == nil {
-		pod.Labels = make(map[string]string)
 	}
 
 	currentValue, exists := pod.Labels[*labelKey]
@@ -249,9 +290,8 @@ func applyLabel(ctx context.Context, clientset kubernetes.Interface, roleStr str
 	if roleStr == "master" {
 		// Label the pod if it's master
 		if !exists || currentValue != *labelValue {
-			pod.Labels[*labelKey] = *labelValue
-			_, err = clientset.CoreV1().Pods(*podNamespace).Update(ctx, pod, metav1.UpdateOptions{})
-			if err != nil {
+			value := *labelValue
+			if err := updatePodLabel(ctx, clientset, &value); err != nil {
 				return fmt.Errorf("failed to update pod label: %w", err)
 			}
 			fmt.Printf("Labeled pod %s/%s with %s=%s\n", *podNamespace, *podName, *labelKey, *labelValue)
@@ -262,9 +302,7 @@ func applyLabel(ctx context.Context, clientset kubernetes.Interface, roleStr str
 		// leave a foreign or stale value under the key, so a Service selecting
 		// on that key would keep routing to a pod that is no longer master.
 		if exists {
-			delete(pod.Labels, *labelKey)
-			_, err = clientset.CoreV1().Pods(*podNamespace).Update(ctx, pod, metav1.UpdateOptions{})
-			if err != nil {
+			if err := updatePodLabel(ctx, clientset, nil); err != nil {
 				return fmt.Errorf("failed to remove pod label: %w", err)
 			}
 			fmt.Printf("Removed label %s from pod %s/%s (no longer master)\n", *labelKey, *podNamespace, *podName)
