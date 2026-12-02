@@ -26,8 +26,11 @@ pin_file="${1:-kubeconform_pin_test.go}"
 releases_url="https://github.com/yannh/kubeconform/releases/latest"
 
 # The declaration is the single source of the validator version, so a missing or
-# floating value is an error rather than "nothing to compare".
-declared="$(sed -nE 's/^[[:space:]]*kubeconformVersion[[:space:]]*=[[:space:]]*"(v[0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' "$pin_file" | head -n 1)"
+# floating value is an error rather than "nothing to compare". Both Go spellings
+# count: a top-level `const kubeconformVersion = "vX.Y.Z"` and the indented entry
+# of a const block, with or without an explicit string type, so the routine reads
+# the declaration wherever the constant lives.
+declared="$(sed -nE 's/^[[:space:]]*(const[[:space:]]+)?kubeconformVersion([[:space:]]+[A-Za-z_][A-Za-z0-9_]*)?[[:space:]]*=[[:space:]]*"(v[0-9]+\.[0-9]+\.[0-9]+)".*/\3/p' "$pin_file" | head -n 1)"
 if [ -z "$declared" ]; then
   echo "no kubeconformVersion declaration found in $pin_file" >&2
   exit 1
