@@ -28,7 +28,7 @@ COPY *.go ./
 ARG VERSION=dev
 RUN VERSION="${VERSION:-dev}" && CGO_ENABLED=0 GOOS=linux go build -ldflags "-X main.version=${VERSION}" -o redis-master-label .
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 # The image metadata belongs to the shipping stage: a LABEL written in the
 # builder stage above is discarded with that stage, so `docker inspect` on the
