@@ -1523,7 +1523,9 @@ func TestDockerfileFinalStageLabels_RejectsBuilderStageLabels(t *testing.T) {
 // same in the build file yet is discarded with that stage, so the image users
 // pull has no title, source, license or version. Build args do not cross stage
 // boundaries either, so the final stage must declare ARG VERSION itself or its
-// version label expands to nothing.
+// version label expands to nothing. The label must also carry the dev fallback:
+// an explicit empty --build-arg VERSION= overrides the ARG default and would
+// otherwise ship an empty version label while the binary reports dev.
 func TestDockerfileFinalStageCarriesOCILabels(t *testing.T) {
 	buildFile, err := locateBuildFile()
 	if err != nil {
@@ -1558,7 +1560,7 @@ func TestDockerfileFinalStageCarriesOCILabels_RegressionFixtures(t *testing.T) {
 
 	builderStageLabels := "FROM golang:1.27-alpine AS builder\n" +
 		"LABEL org.opencontainers.image.title=\"redis-master-label\" \\\n" +
-		"      org.opencontainers.image.version=\"${VERSION}\"\n" +
+		"      org.opencontainers.image.version=\"${VERSION:-dev}\"\n" +
 		"RUN go build .\n\n" +
 		"FROM alpine:3.24\nARG VERSION=dev\nUSER 10001:10001\n"
 	writeBuildFile(t, path, builderStageLabels)
@@ -1573,7 +1575,7 @@ func TestDockerfileFinalStageCarriesOCILabels_RegressionFixtures(t *testing.T) {
 	finalStageMissing := "FROM golang:1.27-alpine AS builder\nRUN go build .\n\n" +
 		"FROM alpine:3.24\nARG VERSION=dev\n" +
 		"LABEL org.opencontainers.image.title=\"redis-master-label\" \\\n" +
-		"      org.opencontainers.image.version=\"${VERSION}\"\n"
+		"      org.opencontainers.image.version=\"${VERSION:-dev}\"\n"
 	writeBuildFile(t, path, finalStageMissing)
 	labels, err = dockerfileFinalStageLabels(path)
 	if err != nil {
@@ -1598,7 +1600,7 @@ func TestDockerfileFinalStageCarriesOCILabels_RegressionFixtures(t *testing.T) {
 		"      org.opencontainers.image.description=\"labels the pod hosting the Redis master\" \\\n" +
 		"      org.opencontainers.image.source=https://example.com/repo \\\n" +
 		"      org.opencontainers.image.licenses=\"MIT\" \\\n" +
-		"      org.opencontainers.image.version=\"${VERSION}\"\n" +
+		"      org.opencontainers.image.version=\"${VERSION:-dev}\"\n" +
 		"USER 10001:10001\n"
 	writeBuildFile(t, path, complete)
 	labels, err = dockerfileFinalStageLabels(path)
@@ -1609,7 +1611,7 @@ func TestDockerfileFinalStageCarriesOCILabels_RegressionFixtures(t *testing.T) {
 		t.Fatalf("complete final-stage label block rejected: %v", err)
 	}
 	if err := ociVersionLabelProblem(labels); err != nil {
-		t.Fatalf("version label stamped from ${VERSION} rejected: %v", err)
+		t.Fatalf("version label stamped with the dev fallback rejected: %v", err)
 	}
 	declared, err := dockerfileFinalStageDeclaresArg(path, "VERSION")
 	if err != nil {
@@ -1619,7 +1621,7 @@ func TestDockerfileFinalStageCarriesOCILabels_RegressionFixtures(t *testing.T) {
 		t.Error("ARG VERSION declared in the final stage was not seen")
 	}
 
-	literalVersion := strings.Replace(complete, `org.opencontainers.image.version="${VERSION}"`, `org.opencontainers.image.version="v0.1.0"`, 1)
+	literalVersion := strings.Replace(complete, `org.opencontainers.image.version="${VERSION:-dev}"`, `org.opencontainers.image.version="v0.1.0"`, 1)
 	writeBuildFile(t, path, literalVersion)
 	labels, err = dockerfileFinalStageLabels(path)
 	if err != nil {
@@ -1627,6 +1629,16 @@ func TestDockerfileFinalStageCarriesOCILabels_RegressionFixtures(t *testing.T) {
 	}
 	if err := ociVersionLabelProblem(labels); err == nil {
 		t.Error("a hard-coded version label was accepted; it goes stale at the next release")
+	}
+
+	unguardedVersion := strings.Replace(complete, `org.opencontainers.image.version="${VERSION:-dev}"`, `org.opencontainers.image.version="${VERSION}"`, 1)
+	writeBuildFile(t, path, unguardedVersion)
+	labels, err = dockerfileFinalStageLabels(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ociVersionLabelProblem(labels); err == nil {
+		t.Error("an unguarded ${VERSION} label was accepted; --build-arg VERSION= would leave the label empty")
 	}
 
 	argInBuilderOnly := strings.Replace(complete, "FROM alpine:3.24\nARG VERSION=dev\n", "FROM alpine:3.24\n", 1)

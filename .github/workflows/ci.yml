@@ -231,6 +231,29 @@ jobs:
             exit 1
           fi
 
+      # An explicit empty --build-arg VERSION= overrides the ARG default with an
+      # empty string. Both the binary stamp and the OCI version label must use
+      # the same dev fallback, so the image still reports dev instead of an
+      # empty version in one or the other.
+      - name: Verify empty VERSION build arg falls back to dev
+        run: |
+          build_file=Dockerfile
+          [ -f "$build_file" ] || build_file=Containerfile
+
+          docker build --build-arg VERSION= -t ci-check:empty-version -f "$build_file" .
+          got=$(docker run --rm ci-check:empty-version --version)
+          want="redis-master-label dev"
+          if [ "$got" != "$want" ]; then
+            echo "image built with --build-arg VERSION= must report '$want', got '$got'" >&2
+            exit 1
+          fi
+
+          got=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' ci-check:empty-version)
+          if [ "$got" != dev ]; then
+            echo "org.opencontainers.image.version = '$got' for --build-arg VERSION=, want 'dev': the final stage label must apply the same VERSION fallback as the binary stamp" >&2
+            exit 1
+          fi
+
       # The published image must grant the license it advertises: the label
       # value comes from the served image rather than a grep of the build file,
       # because a LABEL in the discarded builder stage parses the same in the

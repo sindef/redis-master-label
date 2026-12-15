@@ -36,13 +36,17 @@ FROM alpine:3.25
 # license the label claims (org.opencontainers.image.licenses, next to the
 # LICENSE file at the repo root) would never reach the image that is deployed.
 # Build args do not cross stage boundaries either, so VERSION is declared again
-# here with the same default the builder stamps into the binary.
+# here with the same default the builder stamps into the binary. The label uses
+# the same shell fallback as the build step: an explicit empty
+# `--build-arg VERSION=` overrides the ARG default with "", so an unguarded
+# ${VERSION} would ship an image whose label is empty while its binary reports
+# dev.
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="redis-master-label" \
       org.opencontainers.image.description="Kubernetes sidecar that labels the pod hosting the current Redis master" \
       org.opencontainers.image.source="https://github.com/redis-master-label/redis-master-label" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.version="${VERSION}"
+      org.opencontainers.image.version="${VERSION:-dev}"
 
 # ca-certificates for TLS-enabled Redis connections, plus the dedicated
 # unprivileged account the container runs as. The uid/gid are also pinned in

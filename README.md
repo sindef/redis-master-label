@@ -132,9 +132,12 @@ docker build --build-arg VERSION=v0.1.0 -t redis-master-label:v0.1.0 .
 
 `--build-arg VERSION` stamps the binary's `--version` output and the image's
 `org.opencontainers.image.version` label. The build file defaults `VERSION` to
-`dev` (with a shell fallback for an empty value), so a plain `docker build .`
-still succeeds and reports `redis-master-label dev`; a `vX.Y.Z` tag passed
-through `--build-arg` is reported exactly.
+`dev` (with the same shell fallback on both stamps for an empty value), so a
+plain `docker build .` or an explicit empty `--build-arg VERSION=` still
+succeeds, reports `redis-master-label dev`, and carries the `dev` version
+label; a `vX.Y.Z` tag passed through `--build-arg` is reported exactly. CI's
+"Verify empty VERSION build arg falls back to dev" step checks both the binary
+and the label for that empty-value case.
 
 The builder stage's `FROM golang:<tag>` line is the toolchain that compiles the
 published binary, so it must stay on the `go.mod` minor: CI's "Check builder
