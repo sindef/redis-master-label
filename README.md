@@ -86,7 +86,7 @@ graph into the working tree without that `.gitignore` entry, or when the entry i
 dropped.
 
 The manifest gate is declared on both sides. CI validates `manifests/` with
-`ghcr.io/yannh/kubeconform:v0.6.7 -kubernetes-version=1.37.1 -strict`, so the
+`ghcr.io/yannh/kubeconform:v0.8.0 -kubernetes-version=1.37.1 -strict`, so the
 Kubernetes schema series is a declared value (`kubeconformSchemaVersion` in
 `kubeconform_pin_test.go`) instead of whatever schema set that validator release
 bundles by default. Its MAJOR.MINOR must equal the `k8s.io/api` requirement in
