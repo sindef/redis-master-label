@@ -42,7 +42,7 @@ const (
 
 	// kubeconformVersion is the single source of the validator version: the tag
 	// the workflows' schema gate must run. Bump it together with that tag.
-	kubeconformVersion = "v0.6.7"
+	kubeconformVersion = "v0.8.0"
 
 	// kubeconformPinnedImage is the exact reference the declaration and the
 	// workflows agree on.
@@ -89,7 +89,7 @@ var kubeconformSchemaFlagRe = regexp.MustCompile(`-{1,2}kubernetes-version(?:=|[
 var numericFieldRe = regexp.MustCompile(`^[0-9]+$`)
 
 // kubeconformImageRe matches one kubeconform image reference and captures its
-// tag when it has one: `ghcr.io/yannh/kubeconform:v0.6.7` matches with the tag,
+// tag when it has one: `ghcr.io/yannh/kubeconform:v0.8.0` matches with the tag,
 // a reference without a tag matches with an empty capture (the version the
 // manifests were validated with cannot be read from the files then), and a
 // digest reference (`...@sha256:...`) is reported the same way.
