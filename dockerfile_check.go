@@ -204,21 +204,24 @@ func ociLabelsProblem(labels map[string]string) error {
 }
 
 // ociVersionLabelProblem returns why the version label would not report the
-// release tag, or nil when it is stamped from the VERSION build arg. A literal
-// tag in the label would go stale at the next release, and a VERSION that does
-// not reach the label ships an image nobody can identify.
+// release tag and fall back to dev for an empty VERSION build arg, or nil when
+// it does. A literal tag in the label would go stale at the next release, a
+// VERSION that does not reach the label ships an image nobody can identify,
+// and a bare ${VERSION} lets an explicit empty --build-arg VERSION= ship an
+// image whose label is empty while its binary reports dev.
 func ociVersionLabelProblem(labels map[string]string) error {
 	const key = "org.opencontainers.image.version"
-	if got := labels[key]; got != "${VERSION}" {
-		return fmt.Errorf("%s = %q, want ${VERSION} so --build-arg VERSION=<tag> stamps the label", key, got)
+	got := labels[key]
+	if got != "${VERSION:-dev}" {
+		return fmt.Errorf("%s = %q, want ${VERSION:-dev} so --build-arg VERSION=<tag> stamps the label and an empty VERSION falls back to dev", key, got)
 	}
 	return nil
 }
 
 // dockerfileFinalStageDeclaresArg reports whether the build file's final stage
 // declares the named ARG. Build args do not cross stage boundaries, so an ARG
-// left in the builder stage leaves the final stage's ${VERSION} empty and the
-// version label blank.
+// left in the builder stage leaves the final stage's ${VERSION} unset and the
+// version label without the build arg.
 func dockerfileFinalStageDeclaresArg(path, name string) (bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
